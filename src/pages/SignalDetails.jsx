@@ -27,15 +27,29 @@ function SignalDetails() {
   const totalAmount = quantity * price;
 
   const handleReview = () => {
+    let pricetype = "MARKET";
+
+    if (orderType === "Limit Order") {
+      pricetype = "LIMIT";
+    } else if (orderType === "SL") {
+      pricetype = "SL";
+    } else if (orderType === "SL-M") {
+      pricetype = "SL-M";
+    }
+
     navigate("/confirm-order", {
       state: {
+        exchange: "NSE",
         symbol: signal.symbol,
         action: signal.action,
         quantity,
         product,
         orderType,
+        pricetype,
+        price: pricetype === "LIMIT" ? price.toFixed(2) : "0",
+        trigger_price: "0",
         entryPrice: signal.entryPrice,
-        totalAmount: `₹${totalAmount.toLocaleString(
+        totalAmount: `â‚¹${totalAmount.toLocaleString(
           "en-IN"
         )}`,
       },
@@ -234,7 +248,7 @@ function SignalDetails() {
               </span>
 
               <strong>
-                ₹
+                â‚¹
                 {totalAmount.toLocaleString(
                   "en-IN"
                 )}

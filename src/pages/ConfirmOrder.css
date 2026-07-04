@@ -172,6 +172,14 @@
   background: #2bc27a;
 }
 
+.submit-error {
+  width: 100%;
+  margin: 16px 0 0;
+  color: #b42318;
+  font-size: 12px;
+  text-align: left;
+}
+
 .confirm-btn,
 .cancel-btn {
   width: 100%;
@@ -186,6 +194,11 @@
   color: #ffffff;
   border: 0;
   background: #2d44d4;
+}
+
+.confirm-btn:disabled {
+  cursor: wait;
+  opacity: 0.75;
 }
 
 .cancel-btn {

@@ -1,0 +1,430 @@
+ login
+
+const axios = require("axios");
+ const crypto = require("crypto");
+ 
+ module.exports = async function (
+   req_info_data,
+   broker_master,
+   broker_data,
+   broker_session,
+   context_data,
+   arrow_data,
+   base
+ ) {
+   try {
+     const v_partner_code = broker_data.partner_code;
+     const v_clnt_code = broker_data.clnt_code;
+     const v_trading_account_id = broker_data.trading_account_id;
+     const v_broker_code = broker_data.broker_code;
+     const v_broker_clnt_id = broker_data.broker_clnt_id || "";
+ 
+     const v_broker_api_url = broker_master.broker_api_url;
+     const v_broker_ws_url = broker_master.broker_ws_url;
+     const v_broker_api_key = broker_master.broker_api_key;
+     const v_broker_api_secret = broker_master.broker_api_secret;
+     const v_remote_addr = req_info_data.ip;
+     const v_broker_login_url = broker_master.broker_login_url;
+ 
+     const v_password = arrow_data.password || "";
+     const v_yob = arrow_data.yob || "";
+ 
+     if (!v_broker_clnt_id) return base.api_error("1000", "Invalid Client ID", "E");
+     if (!v_password) return base.api_error("1001", "Invalid MPIN", "E");
+     if (!v_yob) return base.api_error("1002", "Invalid TOTP", "E");
+ 
+     const v_url = v_broker_login_url + "QuickAuth";
+ 
+ 
+     const v_hpassword = crypto.createHash("sha256").update(v_password).digest("hex");
+     const v_happkey = crypto
+       .createHash("sha256")
+       .update(`${v_broker_clnt_id}|${v_broker_api_key}`)
+       .digest("hex");
+ 
+     const payload = {
+       apkversion: "1.0.0",
+       uid: v_broker_clnt_id,
+       pwd: v_hpassword,
+       factor2: v_yob,
+       vc: v_broker_api_secret,
+       appkey: v_happkey,
+       imei: "",
+       ipaddr: v_remote_addr,
+       source: "API",
+     };
+ 
+     const v_InTD = "jData=" + JSON.stringify(payload);
+ 
+     const v_response = await axios.post(v_url, v_InTD, {
+       headers: { "Content-Type": "application/x-www-form-urlencoded" },
+       timeout: 30000,
+     });
+ 
+     const v_res = v_response.data;
+ 
+     if (v_res && v_res.stat !== "Not_Ok") {
+       const v_token_1 = v_res.susertoken || "";
+       const v_token_2 = v_res.susertoken || "";
+       const v_clnt_name = v_res.uname || "";
+       const v_email_id = null;
+       const v_phone = null;
+       const v_sid = v_res.sid || "";
+ 
+       const v_arrow_access_token = crypto.randomBytes(32).toString("hex");
+ 
+ 
+       const v_sql_session = `
+         INSERT INTO fl_broker_session_dtls
+         (partner_code, clnt_code, trading_account_id, broker_code, broker_clnt_id,
+         session_date, api_key, request_token, access_token, arrow_access_token,
+         session_token1, session_token2, \`timestamp\`, created_by, created_dt)
+         VALUES (?, ?, ?, ?, ?, NOW(), ?, ?, ?, ?, ?, ?, 0, ?, NOW())
+       `;
+ 
+       const v_result_insert_session = await base.query(v_sql_session, [
+         v_partner_code,
+         v_clnt_code,
+         v_trading_account_id,
+         v_broker_code,
+         v_broker_clnt_id,
+ 
+         v_broker_api_key,
+         v_token_1,
+         v_token_2,
+         v_arrow_access_token,
+         v_sid,
+         v_token_2,
+ 
+         v_clnt_code,
+       ]);
+ 
+       const v_login_session_id = v_result_insert_session.insertId;
+ 
+       const v_sql_client = `
+         INSERT INTO fl_broker_clnt_dtls
+         (
+             partner_code, clnt_code, trading_account_id, broker_code, broker_clnt_id,
+             clnt_name, clnt_emailid, clnt_mobileno,
+             clnt_registered_dt, clnt_lastlogin_dt, timestamp,
+             created_by, created_dt
+         )
+         VALUES (?, ?, ?, ?, ?,
+         ?, ?, ?, NOW(), NOW(),
+         0, ?, NOW())
+         ON DUPLICATE KEY UPDATE
+         clnt_name = ?,
+         clnt_emailid = ?,
+         clnt_mobileno = ?,
+         clnt_lastlogin_dt = NOW(),
+         modified_by = ?,
+         modified_dt = NOW()
+         `;
+ 
+       const v_values_client = [
+         v_partner_code,
+         v_clnt_code,
+         v_trading_account_id,
+         v_broker_code,
+         v_broker_clnt_id,
+ 
+         v_clnt_name,
+         v_email_id,
+         v_phone,
+         //created by
+         v_clnt_code,
+ 
+         // UPDATE values
+         v_clnt_name,
+         v_email_id,
+         v_phone,
+         v_clnt_code
+       ];
+ 
+       await base.query(v_sql_client, v_values_client);
+ 
+       // await base.processAutotrade(
+       //   req_info_data,
+       //   {},
+       //   {},
+       //   {
+       //     partner_code: v_partner_code,
+       //     clnt_code: v_clnt_code,
+       //     trading_account_id: v_trading_account_id,
+       //     broker_clnt_id: v_broker_clnt_id,
+       //     broker_code: v_broker_code,
+       //   },
+       //   base
+       // );
+ 
+       const v_outTD = {
+         partner_code: v_partner_code,
+         clnt_code: v_clnt_code,
+         trading_account_id: v_trading_account_id,
+         broker_code: v_broker_code,
+         broker_clnt_id: v_broker_clnt_id,
+         login_session_id: v_login_session_id,
+         clnt_name: v_clnt_name,
+         access_token: v_arrow_access_token,
+         ws: {
+           url: v_broker_ws_url,
+           token: v_token_2,
+         },
+       };
+ 
+       return base.api_success(v_outTD);
+ 
+     } else {
+       let msg = v_res?.emsg || "Invalid data";
+       msg = msg.replace(/'/g, "");
+       return base.api_error("1000", msg, "E");
+     }
+   } catch (err) {
+     if (err.response) {
+       console.error("API ERROR:", err.response.data);
+       return base.api_error("9999", err.response.data?.emsg || JSON.stringify(err.response.data), "E");
+     } else {
+       console.error("ERROR:", err.message);
+       return base.api_error("9999", err.message, "E");
+     }
+   }
+ };
+
+
+
+
+
+
+
+Place order
+
+
+const fs = require('fs');
+ const path = require('path');
+ 
+ module.exports = async function (req_info_data, broker_master, broker_data, broker_session, context_data, arrow_data, base) {
+ 
+     try {
+ 
+         const v_baseurl = broker_master.broker_api_url || '';
+         const v_access_token = broker_session.data.session_data.access_token || '';
+ 
+         const v_broker_code = (broker_data.broker_code || "").toLowerCase();
+         const v_broker_clnt_id = broker_data.broker_clnt_id || "";
+ 
+         const v_broker_exchange = context_data.broker_symbol.broker_exchange || '';
+         const v_broker_token = context_data.broker_symbol.broker_token || '';
+         const v_broker_symbol = encodeURIComponent(context_data?.broker_symbol?.broker_symbol || '');
+ 
+         const str = (v, d = "") => (v == null ? d : String(v));
+         const upper = (v) => str(v).trim().toUpperCase();
+ 
+         const exchange = upper(arrow_data.exchange || "");
+         const symbol = str(arrow_data.symbol || "");
+         const action = upper(arrow_data.action || "");
+         const product = upper(arrow_data.product || "");
+         const pricetype = upper(arrow_data.pricetype || "");
+         const quantity = str(arrow_data.quantity ?? "");
+         let price = str(arrow_data.price ?? "");
+         const amo = upper(arrow_data.amo || "NO");
+         let trigger_price = str(arrow_data.trigger_price ?? "0");
+         const disclosed_quantity = str(arrow_data.disclosed_quantity ?? "0");
+ 
+         if (pricetype === "MARKET") {
+             price = "0";
+             trigger_price = "0";
+         } else if (pricetype === "LIMIT") {
+             trigger_price = "0";
+         }
+ 
+         const v_pricetype = await base.getBrokerCode(v_broker_code, "PRCT", pricetype);
+         const v_action = await base.getBrokerCode(v_broker_code, "ACTN", String(action || "").toUpperCase());
+         const v_product = await base.getBrokerCode(v_broker_code, "PRDT", String(product || "").toUpperCase());
+ 
+         const v_url = v_baseurl + "PlaceOrder";
+         let v_InTD = {
+             uid: v_broker_clnt_id,
+             actid: v_broker_clnt_id,
+             exch: String(v_broker_exchange || ""),
+             tsym: String(v_broker_symbol || ""),
+             qty: String(quantity ?? ""),
+             prc: String(price || "0"),
+             trgprc: String(trigger_price || "0"),
+             dscqty: String(disclosed_quantity || "0"),
+             prd: String(v_product || ""),
+             trantype: String(v_action || ""),
+             prctyp: String(v_pricetype || ""),
+             ret: "DAY",
+             remarks: "ARROW",
+             ordersource: "API",
+         };
+ 
+         v_InTD = amo === "YES" ? { ...v_InTD, amo: "YES" } : v_InTD;
+ 
+         const v_response = await base.tsCurl(v_url, v_InTD, v_access_token);
+ 
+         const v_response_data = typeof v_response === 'string' ? JSON.parse(v_response) : v_response;
+ 
+         if (v_response_data && v_response_data.stat !== "Not_Ok") {
+ 
+             const outTD = {
+                 broker: String(v_broker_code || ""),
+                 orderid: String(v_response_data.norenordno || ""),
+             }
+             return base.api_success(outTD);
+ 
+         } else {
+ 
+             let v_error_msg = v_response_data?.emsg || v_response_data?.Emsg || "Invalid data";
+             if (v_error_msg === 'Error Occurred : 5 "no data"' || v_error_msg === "no data")
+                 v_error_msg = "You haven't placed any orders";
+             v_error_msg = v_error_msg.replace(/'/g, "");
+             return base.api_error("1003", v_error_msg, "E");
+ 
+         }
+ 
+     } catch (err) {
+         console.error('Exception error :', err);
+         const v_error = 'Exception error :' + err;
+         return base.api_error("9999", v_error, "E");
+     }
+ }
+
+
+
+Orderbook
+
+
+const fs = require('fs');
+ const path = require('path');
+ 
+ module.exports = async function (req_info_data, broker_master, broker_data, broker_session, context_data, arrow_data, base) {
+ 
+     try {
+ 
+         const v_baseurl = broker_master.broker_api_url || '';
+         const v_access_token = broker_session.data.session_data.access_token || '';
+ 
+         const v_fl_clnt_id = broker_data.fl_clnt_id || "";
+         const v_broker_code = (broker_data.broker_code || "").toLowerCase();
+         const v_broker_clnt_id = broker_data.broker_clnt_id || "";
+ 
+         const v_url = v_baseurl + "OrderBook";
+         const v_InTD = {
+             uid: v_broker_clnt_id,
+             actid: v_broker_clnt_id
+         };
+ 
+         const num = (v, d = 0) => (Number.isFinite(Number(v)) ? Number(v) : d);
+         const int = (v, d = 0) => {
+             const n = parseInt(v, 10);
+             return Number.isFinite(n) ? n : d;
+         };
+         const str = (v, d = "") => (v == null ? d : String(v));
+ 
+         const trimTime = (t) => (t ? String(t).substring(0, 8) : "");
+ 
+         const v_response = await base.tsCurl(v_url, v_InTD, v_access_token);
+ 
+         // return base.api_error("1001", v_access_token, "E");
+ 
+         const v_response_data = typeof v_response === 'string' ? JSON.parse(v_response) : v_response;
+ 
+         if (v_response_data && v_response_data.stat !== "Not_Ok") {
+ 
+             if (Array.isArray(v_response_data) && v_response_data.length > 0) {
+                 const outTD = [];
+                 for (let v of v_response_data) {
+ 
+                     const v_exch = str(v.exch);
+                     const v_token = str(v.token);
+                     const v_tsym = str(v.tsym);
+                     const v_prd = str(v.prd);
+                     const v_prctyp = str(v.prctyp);
+                     const v_Ret = str(v.ret);
+                     const v_prc = num(v.prc, 0.0);
+                     const v_trgprc = num(v.trgprc, 0.0);
+                     const v_qty = int(v.qty, 0);
+                     const v_disclosed_quantity = int(v.dscqty, 0);
+                     const v_trantype = str(v.trantype);
+                     const v_avgprc = num(v.avgprc ?? v.rprc, 0.0);
+                     const v_fillshares = int(v.fillshares, 0);
+                     const v_remarks = str(v.remarks);
+                     const v_exchordid = str(v.exchordid);
+                     const v_snonum = str(v.snonum);
+                     const v_norenordno = str(v.norenordno);
+                     const v_orderentrytime = trimTime(v.norentm);
+                     const v_exchconfrmtime = trimTime(v.exch_tm);
+                     const v_status = str(v.status);
+                     const v_ordvaldate = str(v.ordvaldate);
+                     const v_rejreason = str(v.rejreason);
+                     const v_lot_size = int(v.ls, 1);
+                     const v_tick_size = num(v.ti, 0.05);
+ 
+                     const a = await base.getArrowSymbol(v_broker_code, v_exch, v_tsym);
+                     const v_arrow_exchange = str(a.arrow_exchange);
+                     const v_arrow_symbol = str(a.arrow_symbol);
+                     const v_arrow_token = str(a.arrow_token);
+ 
+                     const ws_msg = { exchange: v_exch, token: v_token };
+ 
+                     const action = await base.getArrowCode(v_broker_code, "ACTN", v_trantype);
+                     const pricetype = await base.getArrowCode(v_broker_code, "PRCT", v_prctyp);
+                     const product = await base.getArrowCode(v_broker_code, "PRDT", v_prd);
+                     const status = await base.getArrowCode(v_broker_code, "ORST", v_status);
+ 
+                     outTD.push({
+                         exchange: v_arrow_exchange,
+                         token: v_arrow_token,
+                         symbol: v_arrow_symbol,
+                         product: str(product),
+                         pricetype: str(pricetype),
+                         ret: v_Ret,
+                         price: Number(v_prc),
+                         trigger_price: Number(v_trgprc),
+                         quantity: Number(v_qty),
+                         disclosed_quantity: Number(v_disclosed_quantity),
+                         action: str(action),
+                         avgprc: Number(v_avgprc),
+                         fillshares: Number(v_fillshares),
+                         remarks: v_remarks,
+                         exchordid: v_exchordid,
+                         parentorderid: v_snonum,
+                         order_id: v_norenordno,
+                         orderentrytime: v_orderentrytime,
+                         exchconfrmtime: v_exchconfrmtime,
+                         status: str(status),
+                         ordvaldate: v_ordvaldate,
+                         rejreason: v_rejreason,
+                         broker_exchange: v_exch,
+                         broker_token: v_token,
+                         tick_size: Number(v_tick_size),
+                         lot_size: Number(v_lot_size),
+                         ws_msg,
+                     })
+ 
+                 }
+                 outTD.sort((a, b) => String(b.orderentrytime).localeCompare(String(a.orderentrytime)));
+                 return base.api_success(outTD);
+ 
+             } else {
+                 const v_error_msg = "You haven't placed any orders";
+                 return base.api_error("1001", v_error_msg, "E");
+             }
+ 
+         } else {
+ 
+             let v_error_msg = v_response_data?.emsg || v_response_data?.Emsg || "Invalid data";
+             if (v_error_msg === 'Error Occurred : 5 "no data"' || v_error_msg === "no data")
+                 v_error_msg = "You haven't placed any orders";
+             v_error_msg = v_error_msg.replace(/'/g, "");
+             return base.api_error("1003", v_error_msg, "E");
+ 
+         }
+ 
+     } catch (err) {
+         console.error('Exception error :', err);
+         const v_error = 'Exception error :' + err;
+         return base.api_error("9999", v_error, "E");
+     }
+ }

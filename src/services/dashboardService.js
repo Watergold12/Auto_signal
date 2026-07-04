@@ -1,5 +1,5 @@
-import dashboardData from "../data/dashboardData.json";
+import { fetchDashboard } from "./apiClient";
 
 export const getDashboardData = async () => {
-  return dashboardData;
+  return fetchDashboard();
 };

@@ -1,22 +1,52 @@
+import { useState } from "react";
 import {
   useNavigate,
   useLocation,
 } from "react-router-dom";
 import AppShell from "../components/AppShell";
 import data from "../data/dashboardData.json";
+import { placeOrder } from "../services/apiClient";
 import "./ConfirmOrder.css";
 
 function ConfirmOrder() {
   const navigate = useNavigate();
   const location = useLocation();
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [errorMessage, setErrorMessage] = useState("");
 
   const orderData =
     location.state || data.orderConfirmation;
 
-  const handlePlaceOrder = () => {
-    navigate("/order-placed", {
-      state: orderData,
-    });
+  const handlePlaceOrder = async () => {
+    setErrorMessage("");
+
+    try {
+      setIsSubmitting(true);
+      const response = await placeOrder({
+        exchange: orderData.exchange || "NSE",
+        symbol: orderData.symbol,
+        action: orderData.action,
+        product: orderData.product,
+        pricetype: orderData.pricetype || "MARKET",
+        quantity: orderData.quantity,
+        price: orderData.price || "0",
+        trigger_price: orderData.trigger_price || "0",
+        amo: "NO",
+        disclosed_quantity: "0",
+      });
+
+      navigate("/order-placed", {
+        state: {
+          ...orderData,
+          orderId: response.orderid,
+          broker: response.broker,
+        },
+      });
+    } catch (error) {
+      setErrorMessage(error.message);
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -90,11 +120,16 @@ function ConfirmOrder() {
               </strong>
             </div>
 
+            {errorMessage ? (
+              <p className="submit-error">{errorMessage}</p>
+            ) : null}
+
             <button
               className="confirm-btn"
               onClick={handlePlaceOrder}
+              disabled={isSubmitting}
             >
-              Confirm & Place Order
+              {isSubmitting ? "Placing Order..." : "Confirm & Place Order"}
             </button>
 
             <button

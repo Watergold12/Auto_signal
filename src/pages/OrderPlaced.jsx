@@ -41,7 +41,7 @@ function OrderPlaced() {
             <div>
               <span>Order ID</span>
               <strong>
-                ORD{Date.now()}
+                {orderData.orderId || `ORD${Date.now()}`}
               </strong>
             </div>
 
